@@ -227,6 +227,124 @@ describe('supports http with nodejs', function () {
     });
   });
 
+  it('should sanitize request headers containing CRLF characters', async function () {
+    server = await startHTTPServer((req, res) => {
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify({
+        xTest: req.headers['x-test'],
+        injected: req.headers.injected === undefined ? null : req.headers.injected
+      }));
+    });
+
+    const {data} = await axios.get(`http://localhost:${server.address().port}/`, {
+      headers: {
+        'x-test': '\tok\r\nInjected: yes '
+      }
+    });
+
+    assert.strictEqual(data.xTest, 'okInjected: yes');
+    assert.strictEqual(data.injected, null);
+  });
+
+  it('should sanitize CRLF in header values assigned directly by request interceptors', async function () {
+    server = await startHTTPServer((req, res) => {
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify({
+        xTest: req.headers['x-test'],
+        injected: req.headers.injected === undefined ? null : req.headers.injected
+      }));
+    });
+
+    const instance = axios.create({proxy: false});
+
+    instance.interceptors.request.use((config) => {
+      config.headers['x-test'] = 'ok\r\nInjected: yes';
+      return config;
+    });
+
+    const {data} = await instance.get(`http://localhost:${server.address().port}/`);
+
+    assert.strictEqual(data.xTest, 'okInjected: yes');
+    assert.strictEqual(data.injected, null);
+  });
+
+  it('should sanitize CRLF in header values inherited from a polluted Object.prototype', async function () {
+    server = await startHTTPServer((req, res) => {
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify({
+        xTest: req.headers['x-test'],
+        injected: req.headers.injected === undefined ? null : req.headers.injected
+      }));
+    });
+
+    // `headers[config.method]` is read through the prototype chain for methods without
+    // their own defaults entry, so a polluted prototype can contribute header values.
+    // Defined non-enumerable to keep the pollution from leaking into unrelated for...in loops.
+    Object.defineProperty(Object.prototype, 'purge', {
+      value: {
+        'x-test': 'ok\r\nInjected: yes'
+      },
+      configurable: true,
+      writable: true,
+      enumerable: false
+    });
+
+    try {
+      const {data} = await axios.request({
+        url: `http://localhost:${server.address().port}/`,
+        method: 'purge',
+        proxy: false
+      });
+
+      assert.strictEqual(data.xTest, 'okInjected: yes');
+      assert.strictEqual(data.injected, null);
+    } finally {
+      delete Object.prototype.purge;
+    }
+  });
+
+  it('should allow request interceptors to encode Unicode header values before Node sends them', async function () {
+    server = await startHTTPServer((req, res) => {
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify({
+        oprtName: req.headers.oprtname
+      }));
+    });
+
+    const instance = axios.create({proxy: false});
+
+    instance.interceptors.request.use((config) => {
+      config.headers.oprtName = encodeURIComponent(config.headers.oprtName);
+      return config;
+    });
+
+    const {data} = await instance.get(`http://localhost:${server.address().port}/`, {
+      headers: {
+        oprtName: '请求用户'
+      }
+    });
+
+    assert.strictEqual(data.oprtName, encodeURIComponent('请求用户'));
+  });
+
+  it('should sanitize unencoded Unicode request headers before passing them to Node', async function () {
+    server = await startHTTPServer((req, res) => {
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify({
+        xTest: req.headers['x-test']
+      }));
+    });
+
+    const {data} = await axios.get(`http://localhost:${server.address().port}/`, {
+      proxy: false,
+      headers: {
+        'x-test': '请求用户'
+      }
+    });
+
+    assert.strictEqual(data.xTest, '');
+  });
+
   it('should parse the timeout property', function (done) {
 
     server = http.createServer(function (req, res) {

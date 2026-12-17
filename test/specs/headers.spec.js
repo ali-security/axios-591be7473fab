@@ -31,6 +31,54 @@ describe('headers', function () {
     jasmine.Ajax.uninstall();
   });
 
+  it('should sanitize request headers containing CRLF characters', function (done) {
+    axios('/foo', {
+      headers: {
+        'x-test': '\tok\r\nInjected: yes '
+      }
+    }).catch(done);
+
+    getAjaxRequest().then(function (request) {
+      testHeaderValue(request.requestHeaders, 'x-test', 'okInjected: yes');
+      testHeaderValue(request.requestHeaders, 'Injected', undefined);
+      done();
+    }).catch(done);
+  });
+
+  it('should allow request interceptors to encode Unicode header values before XHR sends them', function (done) {
+    const instance = axios.create({adapter: 'xhr'});
+
+    instance.interceptors.request.use(function (config) {
+      config.headers.oprtName = encodeURIComponent(config.headers.oprtName);
+      return config;
+    });
+
+    instance.get('/foo', {
+      headers: {
+        oprtName: '请求用户'
+      }
+    }).catch(done);
+
+    getAjaxRequest().then(function (request) {
+      expect(request.requestHeaders.oprtName).toBe(encodeURIComponent('请求用户'));
+      done();
+    }).catch(done);
+  });
+
+  it('should sanitize unencoded Unicode headers before passing them to XHR', function (done) {
+    axios.get('/foo', {
+      adapter: 'xhr',
+      headers: {
+        oprtName: '请求用户'
+      }
+    }).catch(done);
+
+    getAjaxRequest().then(function (request) {
+      expect(request.requestHeaders.oprtName).toBe('');
+      done();
+    }).catch(done);
+  });
+
   it('should default common headers', function (done) {
     const headers = axios.defaults.headers.common;
 
